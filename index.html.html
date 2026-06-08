@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulador WMS - Versión Final Corregida</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <style>
+        .bg-meli-yellow { background-color: #FFDE00; }
+        .text-meli-blue { color: #3483FA; }
+        .bg-meli-blue { background-color: #3483FA; }
+        .bg-pda-screen { background-color: #F5F5F5; }
+    </style>
+</head>
+<body class="bg-gray-800 flex justify-center items-center h-screen m-0 font-sans select-none">
+
+    <!-- CONTENEDOR DE LA PDA -->
+    <div class="w-[360px] h-[720px] bg-black rounded-[40px] shadow-2xl overflow-hidden border-4 border-gray-950 relative flex flex-col justify-between">
+        
+        <!-- BOTÓN DE TRES PUNTOS DE MERCURY -->
+        <button id="menu-dots" onclick="toggleMenu()" class="absolute top-11 right-4 text-2xl font-bold text-gray-700 cursor-pointer z-30 hidden p-2">⋮</button>
+        
+        <!-- MENÚ DESPLEGABLE DE CALIDAD / BORRAR -->
+        <div id="dropdown-menu" class="absolute top-20 right-4 bg-white border border-gray-200 rounded-lg shadow-xl hidden z-40 w-52 text-sm">
+            <button onclick="triggerCalidad()" class="w-full text-left px-4 py-3 hover:bg-gray-100 border-b border-gray-100 text-amber-600 font-medium">⚠️ Reportar Calidad (Dañado)</button>
+            <button onclick="triggerBorrar()" class="w-full text-left px-4 py-3 hover:bg-gray-100 text-red-600 font-medium">🗑️ Borrar / Editar Unidades</button>
+        </div>
+
+        <!-- PERFIL MODAL: CERRAR SESIÓN -->
+        <div id="modal-perfil" class="absolute inset-0 bg-black/60 z-50 hidden flex justify-center items-end p-4">
+            <div class="bg-white rounded-t-3xl p-5 w-full shadow-2xl">
+                <div class="w-12 h-1 bg-gray-300 rounded-full mx-auto mb-4"></div>
+                <h3 class="text-md font-black text-gray-800 text-center mb-1">Tu Perfil de Almacén</h3>
+                <p id="perfil-nombre-pda" class="text-xs text-gray-500 text-center mb-6">Operador Activo</p>
+                <div class="flex flex-col gap-2">
+                    <button onclick="cerrarSesionTotal()" class="w-full bg-red-600 text-white py-3 rounded-xl font-bold text-sm shadow-md cursor-pointer hover:bg-red-700">
+                        🚪 CERRAR SESIÓN
+                    </button>
+                    <button onclick="closePerfil()" class="w-full bg-gray-100 text-gray-700 py-3 rounded-xl font-bold text-sm cursor-pointer mt-2">
+                        Cancelar
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- MODAL INTERACTIVO PARA BORRAR/EDITAR STOCK -->
+        <div id="modal-qty" class="absolute inset-0 bg-black/50 z-50 hidden flex justify-center items-center p-6">
+            <div class="bg-white rounded-xl p-4 w-full shadow-2xl">
+                <h3 class="text-md font-bold mb-2 text-gray-800">Modificar Unidades</h3>
+                <p class="text-xs text-gray-500 mb-3">Ajusta o borra las piezas del artículo actual en este bolso.</p>
+                <input type="number" id="new-qty-input" class="w-full border p-2 rounded mb-3 text-center text-lg font-bold" min="0" value="1">
+                <div class="flex gap-2">
+                    <button onclick="saveNewQty()" class="flex-1 bg-blue-600 text-white py-2 rounded text-xs font-bold">Guardar</button>
+                    <button onclick="closeModal()" class="flex-1 bg-gray-200 text-gray-700 py-2 rounded text-xs font-bold">Cancelar</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- PANTALLA DINÁMICA DEL SISTEMA -->
+        <div id="pda-screen-content" class="w-full h-full relative overflow-hidden bg-white"></div>
+
+        <!-- RECUADRO DEL LECTOR LÁSER UNIVERSAL -->
+        <div class="bg-gray-900 p-3 flex flex-col gap-2 border-t border-gray-700 z-20">
+            <p id="pda-laser-label" class="text-white text-[9px] text-center uppercase tracking-wider text-gray-400 font-bold">Lector Láser Activo (Cualquier código o vacío avanza)</p>
+            <div class="flex gap-1">
+                <input type="text" id="scanner-input" placeholder="Presiona SCAN para registrar paso..." class="flex-1 bg-gray-800 text-white text-xs px-2 py-1.5 rounded border border-gray-600 focus:outline-none">
+                <button onclick="processScan()" class="bg-yellow-500 text-gray-900 text-xs px-4 py-1.5 rounded font-bold hover:bg-yellow-400 cursor-pointer">SCAN</button>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        let currentScreen = 1; 
+        let usuarioGuardado = "";
+        let alternarDirecciones = false;
+        let fasePutAway = 1; 
+        
+        let cantidadProducto1 = 1; 
+        let cantidadProducto2 = 2; 
+
+        let modoModuloActual = "PUT_AWAY"; 
+        let cantidadTotesBuffer = 0;
+
+        function generarModuloAleatorio(min, max) {
+            return Math.floor(Math.random() * (max - min + 1)) + min;
+        }
+
+        let moduloBase1 = generarModuloAleatorio(350, 500);
+        let moduloBase2 = generarModuloAleatorio(350, 500);
+        let moduloBase3 = generarModuloAleatorio(350, 500);
+
+        function regenerarModulosRango() {
+            moduloBase1 = generarModuloAleatorio(350, 500);
+            moduloBase2 = generarModuloAleatorio(350, 500);
+            moduloBase3 = generarModuloAleatorio(350, 500);
+        }
+
+        function renderScreen(screenId) {
+            currentScreen = screenId;
+            const content = document.getElementById('pda-screen-content');
+            const dots = document.getElementById('menu-dots');
+            const laserLabel = document.getElementById('pda-laser-label');
+            dots.classList.add('hidden');
+            laserLabel.innerText = "Lector Láser Activo (Cualquier código o vacío avanza)";
+
+            switch(screenId) {
+                case 1: // ESCRITORIO GENERAL PDA
+                    content.innerHTML = `
+                        <div class="h-full bg-meli-yellow p-6 flex flex-col justify-between pt-14">
+                            <div class="flex justify-between items-center text-xs text-gray-800 font-bold px-1">
+                                <span>3306D800C</span><div class="flex gap-2"><span>💳</span> <span>⚙️</span></div>
+                            </div>
+                            <div class="grid grid-cols-3 gap-y-10 gap-x-2 mt-4 justify-items-center">
+                                <div class="flex flex-col items-center text-center text-[10px] text-gray-800 font-medium"><div class="w-12 h-12 bg-white rounded-full flex items-center justify-center text-lg shadow">📈</div><span class="mt-1 leading-tight">Pulso Meli</span></div>
+                                <div class="flex flex-col items-center text-center text-[10px] text-gray-800 font-medium"><div class="w-12 h-12 bg-white rounded-full flex items-center justify-center text-lg shadow">🚚</div><span class="mt-1 leading-tight">TMS</span></div>
+                                <div class="flex flex-col items-center text-center text-[10px] text-gray-800 font-medium"><div class="w-12 h-12 bg-white rounded-full flex items-center justify-center text-md shadow">🎓</div><span class="mt-1 leading-tight">Learninghub</span></div>
+                                <div class="flex flex-col items-center text-center text-[10px] text-gray-800 font-medium opacity-80"><div class="w-12 h-12 bg-white rounded-full flex items-center justify-center text-lg shadow">📋</div><span class="mt-1 leading-tight">Asignacion Bo..</span></div>
+                                <div class="flex flex-col items-center text-center text-[10px] text-gray-800 font-medium opacity-80"><div class="w-12 h-12 bg-white rounded-full flex items-center justify-center text-lg shadow">📄</div><span class="mt-1 leading-tight">Ubicacion Des..</span></div>
+                                <div class="flex flex-col items-center text-center text-[10px] text-gray-800 font-medium opacity-80"><div class="w-12 h-12 bg-white rounded-full flex items-center justify-center text-lg shadow">🚛</div><span class="mt-1 leading-tight">YMS-Directo</span></div>
+                            </div>
+                            <div class="flex justify-center my-2 text-4xl text-blue-800 opacity-20">🤝</div>
+                            <div class="mb-8 flex justify-end px-2">
+                                <div onclick="renderScreen(2)" class="flex flex-col items-center text-center text-[10px] text-gray-900 font-bold cursor-pointer transition transform active:scale-95 bg-yellow-200/40 p-1.5 rounded-xl border border-yellow-400 shadow-sm">
+                                    <div class="w-12 h-12 bg-white rounded-full flex items-center justify-center text-xl shadow-md ring-2 ring-yellow-500">🤝</div><span class="mt-1">Mercury WMS</span>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                    break;
+
+                case 2: // INGRESO DE USUARIO
+                    content.innerHTML = `
+                        <div class="h-full flex flex-col justify-between p-6 bg-pda-screen pt-16">
+                            <div class="text-center"><div class="text-4xl mb-2">🤝</div><h2 class="text-xl font-bold text-gray-800">Acceso al Sistema</h2></div>
+                            <div class="my-auto">
+                                <label class="text-xs font-bold text-gray-600 block mb-1">Ingresa tu Usuario del Almacén</label>
+                                <input type="text" id="user-username" placeholder="Ej. Sebastian Morales" class="w-full bg-white border-2 border-yellow-400 rounded-lg p-3 text-sm focus:outline-none shadow-sm font-semibold">
+                            </div>
+                            <button onclick="guardarUsuario()" class="bg-blue-600 text-white w-full py-3 rounded-lg font-bold text-sm cursor-pointer active:bg-blue-700">Siguiente</button>
+                        </div>
+                    `;
+                    break;
+
+                case 3: // INGRESO DE CONTRASEÑA
+                    content.innerHTML = `
+                        <div class="h-full bg-pda-screen p-6 flex flex-col justify-between pt-16">
+                            <div class="flex flex-col items-center mt-4">
+                                <div class="text-3xl mb-4">🤝</div><h2 class="text-xl font-bold text-gray-700 text-center mb-1">Ingresa tu contraseña</h2>
+                                <span class="text-sm text-gray-400 flex items-center gap-1 font-medium">👤 ${usuarioGuardado}</span>
+                            </div>
+                            <div class="my-auto">
+                                <label class="text-xs font-bold text-gray-500 block mb-1">Contraseña</label>
+                                <input type="password" id="user-password" placeholder="Ingresa la contraseña que quieras..." class="w-full bg-white border-2 border-blue-500 rounded-lg p-3 text-sm focus:outline-none shadow-sm">
+                            </div>
+                            <button onclick="validarPassword()" class="bg-blue-600 text-white w-full py-3 rounded-lg font-bold shadow text-sm cursor-pointer">Verificar</button>
+                        </div>
+                    `;
+                    break;
+
+                case 4: // MENÚ DE INICIO (IZQUIERDA: BUFFER, DERECHA: PUT AWAY)
+                    content.innerHTML = `
+                        <div class="h-full bg-pda-screen flex flex-col pt-14">
+                            <div onclick="openPerfil()" class="bg-white p-5 text-center border-b border-gray-200 shadow-sm cursor-pointer hover:bg-gray-50 transition active:opacity-80">
+                                <h3 class="text-lg font-black text-gray-800 flex justify-center items-center gap-1">👤 ${usuarioGuardado}</h3>
+                                <span class="text-[10px] text-blue-600 font-bold tracking-wider uppercase bg-blue-50 px-2 py-0.5 rounded-full">Ver Perfil / Cerrar Sesión</span>
+                            </div>
+                            <div class="p-6 grid grid-cols-2 gap-4 my-auto">
+                                <div onclick="iniciarFlujoBuffer()" class="bg-white p-5 rounded-2xl shadow border-2 border-blue-400 flex flex-col items-center justify-center text-center cursor-pointer transition transform active:scale-95 hover:bg-blue-50/30">
+                                    <div class="text-4xl mb-2">🔄</div><span class="text-xs font-black text-blue-600 uppercase tracking-tight">Transferir a Buffer</span>
+                                </div>
+                                <div onclick="iniciarFlujoPutAway()" class="bg-white p-5 rounded-2xl shadow border-2 border-amber-400 flex flex-col items-center justify-center text-center cursor-pointer transition transform active:scale-95 hover:bg-amber-50/30">
+                                    <div class="text-4xl mb-2">🛒</div><span class="text-xs font-black text-gray-700 uppercase tracking-tight">Put Away</span>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                    break;
+
+                // --- VISTAS DEL FLUJO DE PUT AWAY ---
+                case 5: // ESCANEA DIRECCIÓN CERCANA
+                    dots.classList.remove('hidden');
+                    content.innerHTML = `
+                        <div class="h-full bg-meli-yellow p-6 flex flex-col justify-center items-center text-center">
+                            <div class="w-20 h-20 bg-transparent flex items-center justify-center text-gray-700 text-5xl mb-4 border-4 border-gray-700 rounded-full font-mono font-bold">📍</div>
+                            <h2 class="text-2xl font-black text-gray-900 tracking-tight leading-tight">Escanea cualquier<br>dirección cercana</h2>
+                        </div>
+                    `;
+                    break;
+
+                case 6: // ESCANEA UN MOVABLE (TOTE)
+                    dots.classList.remove('hidden');
+                    content.innerHTML = `
+                        <div class="h-full bg-meli-yellow p-6 flex flex-col justify-center items-center text-center">
+                            <div class="w-28 h-16 bg-transparent border-4 border-gray-800 rounded-b-xl relative mb-4">
+                                <div class="absolute -top-3 left-2 right-2 h-3 bg-transparent border-t-4 border-x-4 border-gray-800 rounded-t-md"></div>
+                            </div>
+                            <h2 class="text-2xl font-black text-gray-900 tracking-tight leading-tight">Escanea un<br><span class="font-bold">movable</span></h2>
+                        </div>
+                    `;
+                    break;
+
+                case 65: // REVISIÓN DE ÁREA Y FAMILIA DEL CONTENEDOR (image_2dfc0c.png_2.png)
+                    dots.classList.remove('hidden');
+                    content.innerHTML = `
+                        <div class="h-full bg-pda-screen flex flex-col justify-between">
+                            <div class="bg-meli-yellow p-4 pt-12 text-center border-b border-yellow-500 shadow-sm">
+                                <span class="text-xs font-bold text-gray-700 block uppercase tracking-wider">Put Away</span>
+                                <h3 class="text-md font-extrabold text-gray-900 mt-1">Estás trabajando con</h3>
+                                <p class="text-lg font-black text-gray-950 font-mono tracking-wide mt-0.5">MU-TT-RC-26E-71A</p>
+                            </div>
+                            <div class="my-auto px-6 flex flex-col items-center text-center">
+                                <div class="w-28 h-16 border-2 border-gray-400 relative mb-6 flex flex-col justify-end p-1 rounded">
+                                    <div class="absolute -top-3 left-0 right-0 h-3 border-t-2 border-x-2 border-gray-400 rounded-t"></div>
+                                    <div class="w-6 h-6 border-2 border-gray-400 border-b-0 mx-auto"></div>
+                                </div>
+                                <p class="text-sm font-semibold text-gray-600 mb-6 border-b pb-2 w-full text-left">Este movable debe guardarse en:</p>
+                                <div class="w-full flex justify-between items-center py-3 border-b border-gray-200"><span class="text-sm font-bold text-gray-500">Área</span><span class="text-lg font-black text-gray-900">MZ</span></div>
+                                <div class="w-full flex justify-between items-center py-3 border-b border-gray-200"><span class="text-sm font-bold text-gray-500">Familia</span><span class="text-lg font-black text-gray-900">GM</span></div>
+                            </div>
+                            <div class="p-4 bg-white border-t flex items-center justify-center gap-3 text-xs text-gray-600 font-bold tracking-wide"><span>Bolso validado. Presione SCAN para continuar</span><span class="text-lg">📱</span></div>
+                        </div>
+                    `;
+                    break;
+
+                case 7: // ESCANEA PRODUCTO O CAJA MASTER (`image_1fd187.png`)
+                    dots.classList.remove('hidden');
+                    let etiquetaFila = (fasePutAway <= 2) ? "Producto 1: Playera roja" : (fasePutAway <= 4 ? "Producto 2: ABDH23451" : "Verificando Cierre");
+                    content.innerHTML = `
+                        <div class="h-full bg-meli-yellow p-6 flex flex-col pt-12 justify-between">
+                            <div class="flex items-center gap-1 text-xs text-gray-800 font-bold"><span class="text-sm">🏠</span> Put Away | MU-123</div>
+                            <div class="my-auto flex flex-col items-center text-center">
+                                <div class="w-32 h-28 bg-transparent border-2 border-gray-900 rounded-xl relative mb-6 p-2 flex flex-col justify-end">
+                                    <div class="w-full h-0.5 bg-gray-900 absolute top-4 left-0"></div>
+                                    <div class="flex justify-between text-[10px] font-mono text-gray-700 px-1"><span>= =</span> <span class="border px-0.5 border-gray-900 rounded">▤</span></div>
+                                </div>
+                                <h3 class="text-2xl font-black text-gray-900 mb-2">Escanea un</h3>
+                                <h2 class="text-4xl font-black text-gray-950 tracking-tight leading-none"><span class="block">producto o caja</span><span class="block mt-1">master</span></h2>
+                                <div class="mt-4 bg-[#FFF59D] text-gray-900 font-mono text-xs px-4 py-1.5 rounded-md border border-amber-500 font-bold inline-block shadow-sm">${etiquetaFila}</div>
+                            </div>
+                            <div class="p-4 bg-[#FFF9C4] rounded-2xl border border-yellow-500/40 text-[11px] text-gray-800 font-bold text-center shadow-sm">
+                                📝 Para finalizar el Put Away, escanea el movable en uso
+                            </div>
+                        </div>
+                    `;
+                    break;
+
+                case 8: // DIRECCIONES SUGERIDAS (MÓDULOS EN RANGO DE 350 A 500)
+                    dots.classList.remove('hidden');
+                    
+                    let itemNombre = "Playera roja"; 
+                    let itemSku = "KIME10103"; 
+                    let numIndicador = cantidadProducto1; 
+                    let calleLabel = "CALLE 53";
+
+                    if (fasePutAway >= 3) { 
+                        itemNombre = "Ventilador De Coluna.."; 
+                        itemSku = "ABDH23451"; 
+                        numIndicador = cantidadProducto2; 
+                        calleLabel = "CALLE 12";
+                    }
+
+                    content.innerHTML = `
+                        <div class="h-full bg-pda-screen p-4 flex flex-col pt-14 justify-between">
+                            <div class="bg-white p-4 rounded-2xl shadow-sm flex items-center gap-4 border border-gray-100">
+                                <div class="text-xl font-black text-blue-600 bg-blue-100 border border-blue-300 w-10 h-10 flex items-center justify-center rounded-xl shadow-inner">${numIndicador}</div>
+                                <div class="text-left flex-1"><p class="font-black text-base text-gray-900 tracking-wide">${itemSku}</p><p class="text-xs text-gray-500 font-medium">${itemNombre}</p></div>
+                            </div>
+                            <div class="bg-white p-5 rounded-[24px] shadow-sm text-center border border-gray-100/80 my-auto">
+                                <span class="text-sm font-black text-gray-900 block uppercase tracking-wider mb-3">${calleLabel}</span>
+                                <div class="text-[10px] font-bold text-gray-400 grid grid-cols-3 gap-1 mb-3 font-sans tracking-wide"><span>Módulo</span><span>Nivel</span><span>Bin</span></div>
+                                <div class="flex flex-col gap-2.5 text-lg font-bold text-gray-500 font-mono">
+                                    <div class="p-2.5 bg-white text-blue-600 border-2 border-blue-400 rounded-xl font-black text-xl shadow-sm">${moduloBase1} - 1 - 4</div>
+                                    <div class="p-2.5 bg-gray-50/50 rounded-xl border border-gray-100">${moduloBase2} - 2 - 6</div>
+                                    <div class="p-2.5 bg-gray-50/50 rounded-xl border border-gray-100">${moduloBase3} - 4 - 2</div>
+                                </div>
+                                <button onclick="cambiarDirecciones()" class="text-xs text-blue-600 font-black tracking-widest uppercase block mx-auto mt-6 border-b-2 border-blue-600 pb-0.5">QUIERO NUEVAS DIRECCIONES</button>
+                            </div>
+                            <div class="text-center p-3 bg-gray-200/60 rounded-xl text-xs text-gray-600 font-black tracking-wide">Guarde los productos y escanee una dirección</div>
+                        </div>
+                    `;
+                    break;
+
+                case 9: // ¿EL MOVABLE ESTÁ VACÍO?
+                    content.innerHTML = `
+                        <div class="h-full bg-meli-yellow p-6 flex flex-col justify-between pt-16 text-center">
+                            <div class="bg-white rounded-full px-4 py-1.5 font-black text-gray-800 shadow-sm mx-auto inline-block text-xs uppercase tracking-wider">¿El movable está vacío?</div>
+                            <div class="my-auto flex flex-col items-center">
+                                <div class="text-6xl mb-4">❓</div>
+                                <p class="text-base font-black text-gray-950 px-4 leading-tight">Si está vacío, escanea este mismo movable</p>
+                                <p class="text-xs font-mono font-black mt-3 bg-white/60 px-3 py-1 rounded-md border border-yellow-600 text-gray-800">MU-TT-RC-26E-71A</p>
+                            </div>
+                            <button onclick="renderScreen(4)" class="bg-white text-blue-600 w-full py-3.5 rounded-xl font-black text-xs shadow-md mb-2">Aún hay productos</button>
+                        </div>
+                    `;
+                    break;
+
+                case 95: // PANTALLA VERDE DE ÉXITO (PUT AWAY)
+                    content.innerHTML = `
+                        <div class="h-full bg-emerald-600 p-6 flex flex-col justify-between pt-20 text-center text-white">
+                            <div class="my-auto flex flex-col items-center">
+                                <div class="w-20 h-20 bg-white/20 rounded-full flex items-center justify-center text-5xl mb-6 shadow-md border-2 border-white/40">✓</div>
+                                <h2 class="text-2xl font-black uppercase tracking-wider">¡Ítem Terminado!</h2>
+                                <p class="text-sm text-emerald-100 mt-4 px-4 leading-relaxed font-medium">El proceso de Put Away para este contenedor se completó correctamente.</p>
+                            </div>
+                            <button onclick="reiniciarFlujoCompleto()" class="w-full bg-white text-emerald-900 py-3.5 rounded-xl font-black text-xs tracking-wider uppercase shadow-lg">Volver al Menú</button>
+                        </div>
+                    `;
+                    break;
+
+                case 10: // REPORTE CALIDAD
+                    content.innerHTML = `
+                        <div class="h-full bg-white p-6 flex flex-col justify-between pt-20 text-center">
+                            <div class="my-auto">
+                                <div class="text-5xl mb-4 text-red-500">🚨</div><h2 class="text-xl font-black text-red-600 uppercase">Reporte de Calidad Registrado</h2>
+                                <p class="text-xs text-gray-600 mt-4 leading-relaxed font-medium">La pieza averiada fue bloqueada en el inventario general del sistema.</p>
+                            </div>
+                            <button onclick="avanzarFlujoCalidad()" class="w-full bg-gray-950 text-white py-3.5 rounded-xl font-bold text-xs uppercase">Continuar Proceso</button>
+                        </div>
+                    `;
+                    break;
+
+                // --- VISTAS DEL FLUJO DE TRANSFERIR A BUFFER ---
+                case 11: // BUFFER FASE 1: ESCANEIE O TOTE BASE (image_156cbf.png)
+                    laserLabel.innerText = "Módulo Buffer - Presiona SCAN para registrar el primer Tote";
+                    content.innerHTML = `
+                        <div class="h-full bg-meli-yellow p-4 flex flex-col justify-between pt-12">
+                            <div class="flex items-center gap-3 text-gray-900 font-bold text-sm">
+                                <button onclick="renderScreen(4)" class="text-lg">←</button>
+                                <span>Transferir para buffer</span>
+                            </div>
+                            <div class="my-auto flex flex-col items-center text-center">
+                                <div class="w-32 h-20 bg-transparent border-4 border-gray-800 rounded-b-2xl relative mb-6">
+                                    <div class="absolute inset-x-2 -top-1 h-3 border-x-4 border-t-4 border-gray-800 rounded-t-md"></div>
+                                    <div class="w-6 h-2 border-2 border-gray-800 rounded-full mx-auto mt-6"></div>
+                                </div>
+                                <h3 class="text-2xl font-bold text-gray-800">Escaneie o</h3>
+                                <h2 class="text-4xl font-black text-gray-950 tracking-tight mt-1">tote</h2>
+                            </div>
+                            <div class="h-12"></div>
+                        </div>
+                    `;
+                    break;
+
+                case 12: // BUFFER FASE 2: ESCANEIE O TOTE CON CONTADOR (image_156c62.png + BOTÓN DE FINALIZAR)
+                    laserLabel.innerText = `Totes cargados: ${cantidadTotesBuffer}/12. Presiona SCAN para sumar otro`;
+                    content.innerHTML = `
+                        <div class="h-full bg-meli-yellow flex flex-col justify-between pt-12">
+                            <div class="flex justify-between items-center px-4 text-gray-900 font-bold text-sm">
+                                <div class="flex items-center gap-3">
+                                    <button onclick="renderScreen(4)" class="text-lg">←</button>
+                                    <span>Transferir para buffer</span>
+                                </div>
+                                <div class="text-lg font-bold">⋮</div>
+                            </div>
+                            
+                            <div class="mt-4 flex flex-col items-center text-center">
+                                <div class="w-32 h-20 bg-transparent border-4 border-gray-800 rounded-b-2xl relative mb-2">
+                                    <div class="absolute inset-x-2 -top-1 h-3 border-x-4 border-t-4 border-gray-800 rounded-t-md"></div>
+                                    <div class="w-6 h-2 border-2 border-gray-800 rounded-full mx-auto mt-6"></div>
+                                </div>
+                                <h3 class="text-xl font-bold text-gray-800">Escaneie o</h3>
+                                <h2 class="text-3xl font-black text-gray-950 tracking-tight mt-0.5">tote</h2>
+                            </div>
+
+                            <div class="bg-white rounded-t-[32px] p-5 text-center flex flex-col items-center justify-between shadow-2xl border-t border-gray-100 flex-1 mt-4">
+                                <div class="text-5xl font-black text-blue-600 mt-2">${cantidadTotesBuffer}</div>
+                                
+                                <!-- 🆕 BOTÓN SOLICITADO: FINALIZAR CONTEO -->
+                                <button onclick="renderScreen(13)" class="w-full bg-blue-600 text-white py-2.5 rounded-xl font-black text-xs tracking-wider uppercase my-4 shadow hover:bg-blue-700 active:scale-95 transition cursor-pointer">
+                                    🏁 Finalizar Conteo
+                                </button>
+                                
+                                <div class="w-full flex items-center justify-center gap-2.5 text-xs text-gray-500 font-bold tracking-tight border-t pt-3">
+                                    <span class="text-lg text-amber-500">📋</span>
+                                    <div class="text-left leading-tight">
+                                        <p class="text-gray-400 font-medium">Para concluir, escaneie a</p>
+                                        <p class="text-gray-800 font-black">posição do buffer</p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                    break;
+
+                case 13: // BUFFER FASE 3: PANTALLA VERDE DE ÉXITO (image_155db5.png)
+                    laserLabel.innerText = "¡Proceso terminado! Presiona SCAN para volver al menú";
+                    content.innerHTML = `
+                        <div class="h-full bg-emerald-600 p-6 flex flex-col justify-between pt-24 text-center text-white">
+                            <div class="my-auto flex flex-col items-center">
+                                <div class="w-20 h-20 bg-white rounded-full flex items-center justify-center text-emerald-600 text-4xl font-black shadow-lg border-4 border-white/20 mb-8">✓</div>
+                                <h2 class="text-2xl font-black leading-tight uppercase tracking-wide">Totes transferidos</h2>
+                                <h2 class="text-2xl font-black leading-tight uppercase tracking-wide mt-1">com sucesso</h2>
+                                <p class="text-md text-emerald-100 mt-6 font-bold bg-white/10 px-4 py-1.5 rounded-full border border-white/10 font-mono">Quantidade: ${cantidadTotesBuffer}</p>
+                            </div>
+                            <div class="h-10"></div>
+                        </div>
+                    `;
+                    break;
+            }
+        }
+
+        function iniciarFlujoPutAway() {
+            modoModuloActual = "PUT_AWAY";
+            renderScreen(5);
+        }
+
+        function iniciarFlujoBuffer() {
+            modoModuloActual = "BUFFER";
+            cantidadTotesBuffer = 0; 
+            renderScreen(11); 
+        }
+
+        function openPerfil() {
+            document.getElementById('perfil-nombre-pda').innerText = "👤 Operador: " + (usuarioGuardado || "Sebastian Morales");
+            document.getElementById('modal-perfil').classList.remove('hidden');
+        }
+        function closePerfil() { document.getElementById('modal-perfil').classList.add('hidden'); }
+        function cerrarSesionTotal() {
+            closePerfil();
+            usuarioGuardado = "";
+            fasePutAway = 1;
+            alternarDirecciones = false;
+            cantidadProducto1 = 1;
+            cantidadProducto2 = 2;
+            cantidadTotesBuffer = 0;
+            regenerarModulosRango();
+            alert("🔒 Sesión cerrada de forma segura.");
+            renderScreen(1);
+        }
+
+        function guardarUsuario() {
+            const user = document.getElementById('user-username').value.trim();
+            usuarioGuardado = user ? user : "Sebastian Morales";
+            renderScreen(3);
+        }
+
+        function validarPassword() {
+            const pass = document.getElementById('user-password').value;
+            if(pass.length > 0) renderScreen(4);
+            else alert("Por favor ingresa tu contraseña.");
+        }
+
+        function cambiarDirecciones() {
+            regenerarModulosRango();
+            renderScreen(8);
+        }
+
+        // CONTROL DE ESCANEO REPARADO Y OPTIMIZADO
+        function processScan() {
+            document.getElementById('scanner-input').value = ""; 
+            
+            if (modoModuloActual === "BUFFER") {
+                if (currentScreen === 11) {
+                    cantidadTotesBuffer = 1;
+                    renderScreen(12); 
+                } 
+                else if (currentScreen === 12) {
+                    if (cantidadTotesBuffer < 12) {
+                        cantidadTotesBuffer++;
+                        renderScreen(12); 
+                    } else {
+                        renderScreen(13); 
+                    }
+                } 
+                else if (currentScreen === 13) {
+                    reiniciarFlujoCompleto(); 
+                }
+                return; 
+            }
+
+            // --- LÓGICA DE PUT AWAY (SECUENCIA ESTRICTA CORREGIDA) ---
+            if (currentScreen === 5) {
+                renderScreen(6);
+            } 
+            else if (currentScreen === 6) {
+                renderScreen(65); 
+            } 
+            else if (currentScreen === 65) {
+                fasePutAway = 1; 
+                regenerarModulosRango(); 
+                renderScreen(7);  // Muestra "Escanea producto o caja master" (Producto 1)
+            } 
+            else if (currentScreen === 7) {
+                if (fasePutAway === 1) {
+                    fasePutAway = 2; // 🔄 Fijamos la fase correctamente antes de renderizar
+                    renderScreen(8);  // Muestra ubicación del Producto 1 (KIME10103)
+                } else if (fasePutAway === 3) {
+                    fasePutAway = 4; // 🔄 Fijamos la fase correctamente antes de renderizar
+                    renderScreen(8);  // Muestra ubicación del Producto 2 (ABDH23451 - Calle 12)
+                } else if (fasePutAway === 5) {
+                    renderScreen(9);  // Cierre -> Muestra si está vacío
+                }
+            }
+            else if (currentScreen === 8) {
+                if (fasePutAway === 2) {
+                    alert("✅ Playera roja registrada en inventario.");
+                    fasePutAway = 3; // 🔄 Avanza a la fase 3 para solicitar el siguiente artículo
+                    regenerarModulosRango(); 
+                    renderScreen(7);  // Regresa a solicitar Producto 2
+                } else if (fasePutAway === 4) {
+                    alert("✅ Ventilador registrado en inventario.");
+                    fasePutAway = 5; // 🔄 Avanza a la fase 5 para solicitar verificación de cierre
+                    renderScreen(7);  // Regresa por tercera vez a solicitar producto
+                }
+            }
+            else if (currentScreen === 9) {
+                renderScreen(95); // Despliega pantalla verde de Put Away exitoso
+            }
+        }
+
+        function reiniciarFlujoCompleto() {
+            fasePutAway = 1;
+            alternarDirecciones = false;
+            cantidadTotesBuffer = 0;
+            renderScreen(4);
+        }
+
+        function avanzarFlujoCalidad() {
+            if (fasePutAway === 2) {
+                fasePutAway = 3;
+                renderScreen(7);
+            } else {
+                fasePutAway = 5;
+                renderScreen(7);
+            }
+        }
+
+        function toggleMenu() { document.getElementById('dropdown-menu').classList.toggle('hidden'); }
+        
+        function triggerCalidad() {
+            toggleMenu();
+            if (currentScreen !== 8) { alert("Acción permitida solo al ver las direcciones."); return; }
+            if (confirm("¿Confirmas que deseas reportar esta unidad como DAÑADA?")) {
+                if(fasePutAway === 2) cantidadProducto1 = 0;
+                else cantidadProducto2 = 0;
+                renderScreen(10);
+            }
+        }
+
+        function triggerBorrar() {
+            toggleMenu();
+            if (currentScreen !== 8) { alert("Solo disponible en la pantalla de bines."); return; }
+            document.getElementById('modal-qty').classList.remove('hidden');
+        }
+
+        function closeModal() { document.getElementById('modal-qty').classList.add('hidden'); }
+        
+        function saveNewQty() {
+            closeModal();
+            let nVal = parseInt(document.getElementById('new-qty-input').value) || 0;
+            if(fasePutAway === 2) cantidadProducto1 = nVal;
+            else cantidadProducto2 = nVal;
+            renderScreen(8);
+            alert("⚙️ Ajuste de cantidad procesado con éxito.");
+        }
+
+        document.addEventListener('keydown', function(e) {
+            if(e.key === 'Enter') {
+                if(currentScreen === 1) renderScreen(2);
+                else if(currentScreen === 2) guardarUsuario();
+                else if(currentScreen === 3) validarPassword();
+                else processScan();
+            }
+        });
+
+        renderScreen(1);
+    </script>
+</body>
+</html>
